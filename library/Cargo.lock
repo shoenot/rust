@@ -370,6 +370,7 @@ dependencies = [
  "rustc-demangle",
  "std_detect",
  "unwind",
+ "vespertine-packet",
  "vespertine-rt",
  "vespertine-sys",
  "vex-sdk",
@@ -467,6 +468,16 @@ name = "vespertine-common"
 version = "0.1.0"
 dependencies = [
  "rustc-std-workspace-core",
+]
+
+[[package]]
+name = "vespertine-packet"
+version = "0.1.0"
+dependencies = [
+ "rustc-std-workspace-alloc",
+ "rustc-std-workspace-core",
+ "vespertine-abi",
+ "vespertine-common",
 ]
 
 [[package]]

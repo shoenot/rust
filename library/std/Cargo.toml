@@ -76,6 +76,7 @@ moto-rt = { version = "0.17", features = ['rustc-dep-of-std'], public = true }
 [target.'cfg(target_os = "Vespertine")'.dependencies]
 vrt = { package = "vespertine-rt", path = "../../../os/userland/base/rt", features = ["rustc-dep-of-std"] }
 vsys = { package = "vespertine-sys", path = "../../../os/lib/vespertine-sys", features = ["rustc-dep-of-std"] }
+vpacket = { package = "vespertine-packet", path = "../../../os/lib/vespertine-packet", features = ["rustc-dep-of-std"] }
 
 [target.'cfg(target_os = "hermit")'.dependencies]
 hermit-abi = { version = "0.5.3", features = [
