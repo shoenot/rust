@@ -43,6 +43,10 @@ cfg_select! {
         mod xous;
         use xous as imp;
     }
+    target_os = "Vespertine" => {
+        mod vespertine;
+        use vespertine as imp;
+    }
     _ => {
         mod unsupported;
         use unsupported as imp;

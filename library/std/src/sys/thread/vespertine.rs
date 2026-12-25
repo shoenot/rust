@@ -1,3 +1,4 @@
+use vsys::SysError;
 use crate::thread::ThreadInit;
 use crate::{
     ffi::CStr,
@@ -43,27 +44,31 @@ impl Thread {
     }
 }
 
-pub fn available_parallelism() -> io::Result<NonZero<usize>> {
-    Err(io::Error::UNKNOWN_THREAD_COUNT)
-}
-
-pub fn current_os_id() -> Option<u64> { None }
-
-pub fn set_name(_name: &CStr) {}
-
 pub fn yield_now() { vsys::sys_yield() }
 
 pub fn sleep(dur: Duration) {
-    let now = || {
-        vsys::sys_get_monotonic_time().unwrap_or_else(|_| vrt::abort())
-    };
-
-    let start = now();
-    let mut left = dur.as_nanos();
-
-    while left != 0 {
-        let ns = left.min(1_000_000_000) as usize;
-        if vsys::sys_sleep(ns).is_err() { vrt::abort() }
-        left = dur.as_nanos().saturating_sub(now().saturating_sub(start) as u128);
+    let deadline = crate::sys::deadline_after(dur);
+    loop {
+        match vsys::sys_wait_many_until(&mut [], 0, deadline) {
+            Ok(_) => return,
+            Err(SysError::Interrupted) => {}
+            Err(_) => vrt::abort(),
+        }
     }
+}
+
+pub fn available_parallelism() -> io::Result<NonZero<usize>> {
+    let count = vsys::sys_get_cpu_count().map_err(|e| io::Error::from_raw_os_error(e as i32))?;
+    NonZero::new(count).ok_or(io::Error::UNKNOWN_THREAD_COUNT)
+}
+
+pub fn current_os_id() -> Option<u64> {
+    vsys::sys_get_thread_id().ok().map(|id| id as u64)
+}
+
+pub fn set_name(name: &CStr) {
+    let Ok(name) = name.to_str() else { return };
+    let end = name.floor_char_boundary(vsys::THREAD_NAME_LEN_MAX);
+    // Names are only diagnostic, so failure is harmless.
+    let _ = vsys::sys_set_thread_name(&name[..end]);
 }
