@@ -63,10 +63,10 @@ cfg_select! {
         #[expect(dead_code)]
         mod unsupported;
         mod imp {
-            pub use super::unsupported::{chdir, getcwd};
+            pub use super::unsupported::chdir;
             pub use super::vespertine::{
-                JoinPathsError, SplitPaths, SplitPathsRef, current_exe, home_dir, join_paths,
-                split_paths, split_paths_ref, temp_dir,
+                JoinPathsError, SplitPaths, SplitPathsRef, current_exe, getcwd, home_dir,
+                join_paths, split_paths, split_paths_ref, temp_dir,
             };
         }
     }

@@ -90,3 +90,11 @@ pub fn temp_dir() -> PathBuf {
 pub fn home_dir() -> Option<PathBuf> {
     crate::env::var_os("HOME").filter(|home| !home.is_empty()).map(PathBuf::from)
 }
+
+pub fn getcwd() -> io::Result<PathBuf> {
+    // SAFETY: vrt sets the package before main, and it lives as long as the process
+    match unsafe { vrt::get_init_pkg().as_ref() } {
+        Some(pkg) => crate::sys::fs::view_path(pkg.cwd_handle),
+        None => crate::sys::unsupported(),
+    }
+}

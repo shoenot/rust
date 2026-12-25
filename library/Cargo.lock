@@ -370,6 +370,8 @@ dependencies = [
  "rustc-demangle",
  "std_detect",
  "unwind",
+ "vespertine-abi",
+ "vespertine-base",
  "vespertine-packet",
  "vespertine-rt",
  "vespertine-sys",
@@ -461,6 +463,17 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn",
+]
+
+[[package]]
+name = "vespertine-base"
+version = "0.1.0"
+dependencies = [
+ "rustc-std-workspace-alloc",
+ "rustc-std-workspace-core",
+ "vespertine-abi",
+ "vespertine-packet",
+ "vespertine-sys",
 ]
 
 [[package]]

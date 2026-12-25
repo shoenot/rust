@@ -44,6 +44,11 @@ cfg_select! {
         mod vexos;
         use vexos as imp;
     }
+    target_os = "Vespertine" => {
+        mod vespertine;
+        use vespertine as imp;
+        pub(crate) use vespertine::view_path;
+    }
     _ => {
         mod unsupported;
         use unsupported as imp;
