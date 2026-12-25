@@ -45,6 +45,10 @@ cfg_select! {
         mod zkvm;
         pub use zkvm::*;
     }
+    target_os = "Vespertine" => {
+        mod vespertine;
+        pub use vespertine::*;
+    }
     _ => {
         mod unsupported;
         pub use unsupported::*;
