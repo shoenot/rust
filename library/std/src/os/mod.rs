@@ -142,6 +142,8 @@ pub mod solid;
 pub mod trusty;
 #[cfg(target_os = "uefi")]
 pub mod uefi;
+#[cfg(target_os = "Vespertine")]
+pub mod vespertine;
 #[cfg(target_os = "vita")]
 pub mod vita;
 #[cfg(target_os = "vxworks")]
