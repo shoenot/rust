@@ -106,6 +106,10 @@ cfg_select! {
         mod unsupported;
         pub use unsupported::{fill_bytes, hashmap_random_keys};
     }
+    target_os = "Vespertine" => {
+        mod vespertine;
+        pub use vespertine::fill_bytes;
+    }
     _ => {}
 }
 

@@ -114,6 +114,10 @@ cfg_select! {
         mod zkvm;
         use zkvm as imp;
     }
+    target_os = "Vespertine" => {
+        mod vespertine;
+        use vespertine as imp;
+    }
 }
 
 pub use imp::{alloc, dealloc, realloc};

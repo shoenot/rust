@@ -17,6 +17,7 @@ cfg_select! {
         target_os = "motor",
         target_os = "openbsd",
         target_os = "dragonfly",
+        target_os = "Vespertine",
         target_os = "fuchsia",
         target_os = "hermit",
         all(target_os = "wasi", target_env = "p3"),

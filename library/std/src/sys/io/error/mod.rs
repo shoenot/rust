@@ -35,4 +35,8 @@ cfg_select! {
         mod generic;
         pub use generic::*;
     }
+    target_os = "Vespertine" => {
+        mod vespertine;
+        pub use vespertine::*;
+    }
 }
