@@ -60,15 +60,8 @@ cfg_select! {
     }
     target_os = "Vespertine" => {
         mod vespertine;
-        #[expect(dead_code)]
-        mod unsupported;
-        mod imp {
-            pub use super::unsupported::chdir;
-            pub use super::vespertine::{
-                JoinPathsError, SplitPaths, SplitPathsRef, current_exe, getcwd, home_dir,
-                join_paths, split_paths, split_paths_ref, temp_dir,
-            };
-        }
+        pub(crate) use vespertine::current_dir_rights;
+        use vespertine as imp;
     }
     _ => {
         mod unsupported;

@@ -472,6 +472,7 @@ dependencies = [
  "rustc-std-workspace-alloc",
  "rustc-std-workspace-core",
  "vespertine-abi",
+ "vespertine-common",
  "vespertine-packet",
  "vespertine-sys",
 ]
@@ -500,6 +501,7 @@ dependencies = [
  "rustc-std-workspace-alloc",
  "rustc-std-workspace-core",
  "vespertine-abi",
+ "vespertine-base",
  "vespertine-common",
  "vespertine-sys",
 ]

@@ -30,6 +30,10 @@ cfg_select! {
         mod uefi;
         pub use uefi::*;
     }
+    target_os = "Vespertine" => {
+        mod vespertine;
+        pub use vespertine::*;
+    }
     _ => {
         mod unsupported;
         pub use unsupported::*;

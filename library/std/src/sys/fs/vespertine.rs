@@ -1,7 +1,6 @@
 use vespertine_abi::{ACCEPT_DIRECTORY, AccessRights, FileStat, HandleID, ObjectType, TIME_OMIT, UserID};
 use vespertine_base::fs::{self as native, EntryKind, OpenRequest, PathBase};
-use vespertine_base::{Error as NativeError, Handle};
-use vpacket::io::IoError;
+use vespertine_base::Handle;
 use vsys::{SysError, SyscallResult};
 
 use crate::ffi::OsString;
@@ -14,7 +13,7 @@ use crate::sys::fs::common::NOT_FILE_ERROR;
 pub use crate::sys::fs::common::{ExtraHomeDirs, ExtraMediaDirs};
 use crate::sys::helpers::ignore_notfound;
 use crate::sys::time::{SystemTime, UNIX_EPOCH};
-use crate::sys::{AsInner, FromInner, IntoInner, unsupported, unsupported_err};
+use crate::sys::{AsInner, FromInner, IntoInner, unsupported, unsupported_err, base, native_error, os_error};
 use crate::time::Duration;
 
 /// reads and writes at this offset use the file's own cursor
@@ -79,34 +78,17 @@ pub struct DirEntry {
     entry: native::DirEntry,
 }
 
-fn os_error(error: SysError) -> io::Error {
-    io::Error::from_raw_os_error(error as i32)
-}
-
-fn native_error(error: NativeError) -> io::Error {
-    match error {
-        NativeError::Sys(error) => os_error(error),
-        NativeError::Packet(error) => io::Error::new(io::ErrorKind::InvalidData, error.message),
-        NativeError::Stream(IoError::InvalidUtf8 { .. }) => io::ErrorKind::InvalidData.into(),
-        NativeError::Stream(IoError::UnexpectedEof { .. }) => io::ErrorKind::UnexpectedEof.into(),
-        NativeError::Stream(IoError::WriteZero { .. }) => io::ErrorKind::WriteZero.into(),
-    }
-}
-
-fn base() -> PathBase {
-    // SAFETY: vrt sets the package before main, and it lives as long as the process
-    match unsafe { vrt::get_init_pkg().as_ref() } {
-        Some(pkg) => PathBase { root: pkg.root_handle, cwd: pkg.cwd_handle },
-        None => PathBase { root: HandleID::NONE, cwd: HandleID::NONE },
-    }
-}
-
-fn with_path<T>(path: &Path, f: impl FnOnce(&str) -> SyscallResult<T>) -> io::Result<T> {
+fn with_path<'a, T>(path: &'a Path, f: impl FnOnce(&'a str) -> SyscallResult<T>) -> io::Result<T> {
     match path.to_str() {
         Some("") => Err(io::ErrorKind::NotFound.into()),
         Some(path) => f(path).map_err(os_error),
         None => Err(io::ErrorKind::InvalidFilename.into()),
     }
+}
+
+fn with_paths<T>(a: &Path, b: &Path, f: impl FnOnce(&str, &str) -> SyscallResult<T>) -> io::Result<T> {
+    let b = with_path(b, |b| Ok(b))?;
+    with_path(a, |a| f(a, b))
 }
 
 fn open(path: &Path, request: OpenRequest) -> io::Result<Handle> {
@@ -126,6 +108,13 @@ pub(crate) fn view_path(dir: HandleID) -> io::Result<PathBuf> {
     let len = vsys::sys_view_path(dir, &mut buffer).map_err(os_error)?;
     buffer.truncate(len);
     String::from_utf8(buffer).map(PathBuf::from).map_err(|_| io::ErrorKind::InvalidData.into())
+}
+
+fn try_lock(file: &Handle, exclusive: bool) -> Result<(), TryLockError> {
+    vsys::sys_file_lock(file.id(), exclusive, false).map_err(|error| match error {
+        SysError::WouldBlock => TryLockError::WouldBlock,
+        error => TryLockError::Error(os_error(error)),
+    })
 }
 
 /// anything past i64::MAX is refused
@@ -164,23 +153,23 @@ impl File {
     }
 
     pub fn lock(&self) -> io::Result<()> {
-        unsupported()
+        vsys::sys_file_lock(self.0.id(), true, true).map_err(os_error)
     }
 
     pub fn lock_shared(&self) -> io::Result<()> {
-        unsupported()
+        vsys::sys_file_lock(self.0.id(), false, true).map_err(os_error)
     }
 
     pub fn try_lock(&self) -> Result<(), TryLockError> {
-        Err(TryLockError::Error(unsupported_err()))
+        try_lock(&self.0, true)
     }
 
     pub fn try_lock_shared(&self) -> Result<(), TryLockError> {
-        Err(TryLockError::Error(unsupported_err()))
+        try_lock(&self.0, false)
     }
 
     pub fn unlock(&self) -> io::Result<()> {
-        unsupported()
+        vsys::sys_file_unlock(self.0.id()).map_err(os_error)
     }
 
     pub fn truncate(&self, size: u64) -> io::Result<()> {
@@ -727,16 +716,15 @@ pub fn rename(old: &Path, new: &Path) -> io::Result<()> {
 }
 
 fn rename_from(base: PathBase, old: &Path, new: &Path) -> io::Result<()> {
-    let new = match new.to_str() {
-        Some("") => return Err(io::ErrorKind::NotFound.into()),
-        Some(new) => new,
-        None => return Err(io::ErrorKind::InvalidFilename.into()),
-    };
-    with_path(old, |old| base.rename(old, new))
+    with_paths(old, new, |old, new| base.rename(old, new))
 }
 
-pub fn rename_noreplace(_old: &Path, _new: &Path) -> io::Result<()> {
-    unsupported()
+pub fn rename_noreplace(old: &Path, new: &Path) -> io::Result<()> {
+    with_paths(old, new, |old, new| base().rename_new(old, new))
+}
+
+pub fn link(original: &Path, link: &Path) -> io::Result<()> {
+    with_paths(original, link, |original, link| base().hard_link(original, link))
 }
 
 pub fn set_perm(path: &Path, perm: FilePermissions) -> io::Result<()> {
@@ -782,10 +770,6 @@ pub fn readlink(_path: &Path) -> io::Result<PathBuf> {
 }
 
 pub fn symlink(_original: &Path, _link: &Path) -> io::Result<()> {
-    unsupported()
-}
-
-pub fn link(_original: &Path, _link: &Path) -> io::Result<()> {
     unsupported()
 }
 

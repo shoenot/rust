@@ -17,3 +17,9 @@ pub mod prelude {
         AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, IntoRawHandle, OwnedHandle, RawHandle,
     };
 }
+
+/// The rights held on the working directory, and on everything below it.
+pub fn current_dir_rights() -> (io::RawRights, io::RawRights) {
+    let (here, below) = crate::sys::paths::current_dir_rights();
+    (here.bits(), below.bits())
+}

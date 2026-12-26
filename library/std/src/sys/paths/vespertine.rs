@@ -1,6 +1,14 @@
 use crate::ffi::{CStr, OsStr, OsString};
 use crate::path::{Path, PathBuf};
 use crate::{fmt, io, iter, slice};
+use vespertine_abi::AccessRights;
+use vespertine_base::fs::OpenRequest;
+use vsys::SysError;
+
+use crate::sync::nonpoison::Mutex;
+use crate::sys::{base, os_error, unsupported};
+
+static CWD_RIGHTS: Mutex<Option<(AccessRights, AccessRights)>> = Mutex::new(None);
 
 const PATH_SEPARATOR: u8 = b':';
 
@@ -96,5 +104,56 @@ pub fn getcwd() -> io::Result<PathBuf> {
     match unsafe { vrt::get_init_pkg().as_ref() } {
         Some(pkg) => crate::sys::fs::view_path(pkg.cwd_handle),
         None => crate::sys::unsupported(),
+    }
+}
+
+pub fn chdir(path: &Path) -> io::Result<()> {
+    use AccessRights as R;
+
+    // SAFETY: vrt sets the package before main, and it lives as long as the process
+    let Some(pkg) = (unsafe { vrt::get_init_pkg().as_ref() }) else { return unsupported() };
+    let path = match path.to_str() {
+        Some("") => return Err(io::ErrorKind::NotFound.into()),
+        Some(path) => path,
+        None => return Err(io::ErrorKind::InvalidFilename.into()),
+    };
+
+    // child processes inherit these, so keep as much as the directory gives
+    let all = pkg.root_descendant_rights;
+    let read = all & (R::READ | R::TRAVERSE | R::LIST);
+    let place = |below: R| (R::TRAVERSE | R::LIST | below.directory_operations(), below);
+    let wanted = [place(all), place(read), place(R::new()), (R::TRAVERSE, R::new())];
+
+    let mut current = CWD_RIGHTS.lock();
+    let mut result = Err(SysError::AccessDenied);
+    for (here, below) in wanted {
+        result = base().open(path, OpenRequest::directory(here, below)).map(|dir| (dir, here, below));
+        if !matches!(result, Err(SysError::AccessDenied)) {
+            break;
+        }
+    }
+    let (dir, here, below) = result.map_err(|error| match error {
+        SysError::TypeMismatch => os_error(SysError::NotDirectory),
+        error => os_error(error),
+    })?;
+
+    // the handle's id stays the same, so whatever else resolves paths in this process follows along
+    let dir = dir.into_id();
+    if let Err(error) = vsys::sys_replace_handle(pkg.cwd_handle, dir) {
+        let _ = vsys::sys_close(dir);
+        return Err(os_error(error));
+    }
+    *current = Some((here, below));
+    Ok(())
+}
+
+pub(crate) fn current_dir_rights() -> (AccessRights, AccessRights) {
+    if let Some(rights) = *CWD_RIGHTS.lock() {
+        return rights;
+    }
+    // SAFETY: vrt sets the package before main, and it lives as long as the process
+    match unsafe { vrt::get_init_pkg().as_ref() } {
+        Some(pkg) => (pkg.cwd_rights, pkg.cwd_descendant_rights),
+        None => (AccessRights::new(), AccessRights::new()),
     }
 }
