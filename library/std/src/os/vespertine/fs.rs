@@ -8,6 +8,10 @@ use crate::path::{Path, PathBuf};
 use crate::sys::{AsInner, AsInnerMut, FromInner, fs as fs_imp};
 use crate::time::SystemTime;
 
+pub fn symlink<P: AsRef<Path>, Q: AsRef<Path>>(original: P, link: Q) -> io::Result<()> {
+    fs_imp::symlink(original.as_ref(), link.as_ref())
+}
+
 pub trait FileExt {
     /// Reads at `offset` without using or moving the cursor.
     fn read_at(&self, buf: &mut [u8], offset: u64) -> io::Result<usize>;
@@ -157,6 +161,10 @@ impl Entry {
 
     pub fn is_file(&self) -> io::Result<bool> {
         self.0.file_type().map(|kind| kind.is_file())
+    }
+
+    pub fn is_symlink(&self) -> io::Result<bool> {
+        self.0.file_type().map(|kind| kind.is_symlink())
     }
 
     pub fn is_dir(&self) -> io::Result<bool> {

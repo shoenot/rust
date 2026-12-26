@@ -34,6 +34,7 @@ pub fn decode_error_kind(code: io::RawOsError) -> io::ErrorKind {
         Some(E::IsDirectory) => K::IsADirectory,
         Some(E::DirectoryNotEmpty) => K::DirectoryNotEmpty,
         Some(E::NotDirectory) => K::NotADirectory,
+        Some(E::SymlinkLoop) => K::FilesystemLoop,
         Some(E::CrossDeviceLink) => K::CrossesDevices,
         Some(E::TextBusy) => K::ExecutableFileBusy,
         Some(E::ResourceBusy) => K::ResourceBusy,

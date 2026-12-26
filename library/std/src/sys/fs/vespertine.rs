@@ -1,4 +1,4 @@
-use vespertine_abi::{ACCEPT_DIRECTORY, AccessRights, FileStat, HandleID, ObjectType, TIME_OMIT, UserID};
+use vespertine_abi::{ACCEPT_DIRECTORY, AccessRights, FileStat, HandleID, LinkPolicy, ObjectType, TIME_OMIT, UserID};
 use vespertine_base::fs::{self as native, EntryKind, OpenRequest, PathBase};
 use vespertine_base::Handle;
 use vsys::{SysError, SyscallResult};
@@ -30,6 +30,7 @@ pub struct FileAttr(FileStat);
 pub enum FileType {
     File,
     Directory,
+    Symlink,
     Object,
 }
 
@@ -92,12 +93,16 @@ fn with_paths<T>(a: &Path, b: &Path, f: impl FnOnce(&str, &str) -> SyscallResult
 }
 
 fn open(path: &Path, request: OpenRequest) -> io::Result<Handle> {
-    with_path(path, |path| base().open(path, request))
+    with_path(path, |path| base().open(path, request.links(LinkPolicy::Follow)))
 }
 
 fn open_dir(base: PathBase, path: &Path, rights: AccessRights) -> io::Result<Handle> {
+    open_dir_with(base, path, rights, LinkPolicy::Follow)
+}
+
+fn open_dir_with(base: PathBase, path: &Path, rights: AccessRights, links: LinkPolicy) -> io::Result<Handle> {
     with_path(path, |path| {
-        base.open(path, OpenRequest::directory(rights, AccessRights::new())).map_err(|error| {
+        base.open(path, OpenRequest::directory(rights, AccessRights::new()).links(links)).map_err(|error| {
             if error == SysError::TypeMismatch { SysError::NotDirectory } else { error }
         })
     })
@@ -371,7 +376,8 @@ impl OpenOptions {
             Err(SysError::NotFound) if self.create => {}
             result => return result,
         }
-        match base.create_file(path) {
+        let created = if self.nofollow { base.create_file(path) } else { base.create_target(path) };
+        match created {
             // someone else created it in between, so open theirs
             Err(SysError::AlreadyExists) => self.open_existing(base, path, rights),
             result => result,
@@ -380,6 +386,7 @@ impl OpenOptions {
 
     fn open_existing(&self, base: PathBase, path: &str, rights: AccessRights) -> SyscallResult<Handle> {
         let mut request = OpenRequest::any(rights);
+        request.links = if self.nofollow { LinkPolicy::NoFollow } else { LinkPolicy::Follow };
         let writes = self.exact.is_none() && (self.write || self.append);
         // changing times and permissions through the file needs MUTATE
         let default = if writes { AccessRights::MUTATE } else { AccessRights::new() };
@@ -410,6 +417,7 @@ impl FileAttr {
         match self.0.object_type {
             kind if kind == ObjectType::File as u32 => FileType::File,
             kind if kind == ObjectType::Directory as u32 => FileType::Directory,
+            kind if kind == ObjectType::Symlink as u32 => FileType::Symlink,
             _ => FileType::Object,
         }
     }
@@ -453,7 +461,7 @@ impl FileType {
     }
 
     pub fn is_symlink(&self) -> bool {
-        false
+        *self == FileType::Symlink
     }
 
     pub fn is_object(&self) -> bool {
@@ -541,7 +549,8 @@ impl Dir {
         opts: &OpenOptions,
     ) -> io::Result<Dir> {
         let rights = opts.exact.unwrap_or(AccessRights::LIST | AccessRights::TRAVERSE);
-        Ok(Dir { handle: open_dir(base, path, rights)?, path: shown })
+        let links = if opts.nofollow { LinkPolicy::NoFollow } else { LinkPolicy::Follow };
+        Ok(Dir { handle: open_dir_with(base, path, rights, links)?, path: shown })
     }
 
     /// Relative paths start at this directory.
@@ -600,7 +609,7 @@ impl Dir {
     }
 
     pub fn symlink_metadata(&self, path: &Path) -> io::Result<FileAttr> {
-        self.metadata(path)
+        inspect(self.base(), path)
     }
 }
 
@@ -663,13 +672,14 @@ impl DirEntry {
     }
 
     pub fn metadata(&self) -> io::Result<FileAttr> {
-        self.dir.metadata(Path::new(&self.entry.name))
+        self.dir.symlink_metadata(Path::new(&self.entry.name))
     }
 
     pub fn file_type(&self) -> io::Result<FileType> {
         Ok(match self.entry.kind {
             EntryKind::File => FileType::File,
             EntryKind::Directory => FileType::Directory,
+            EntryKind::Symlink => FileType::Symlink,
             EntryKind::Object => FileType::Object,
         })
     }
@@ -681,7 +691,12 @@ pub fn readdir(path: &Path) -> io::Result<ReadDir> {
 }
 
 pub fn remove_dir_all(path: &Path) -> io::Result<()> {
-    remove_contents(readdir(path)?)?;
+    let rights = AccessRights::LIST | AccessRights::TRAVERSE;
+    let handle = match open_dir_with(base(), path, rights, LinkPolicy::NoFollow) {
+        Err(error) if error.kind() == io::ErrorKind::FilesystemLoop => return unlink(path),
+        result => result?,
+    };
+    remove_contents(Dir { handle, path: path.to_path_buf() }.into_entries()?)?;
     ignore_notfound(rmdir(path))
 }
 
@@ -691,7 +706,7 @@ fn remove_contents(entries: ReadDir) -> io::Result<()> {
         let entry = entry?;
         let name = Path::new(&entry.entry.name);
         let removed = match entry.entry.kind {
-            EntryKind::Directory => open_dir(dir.base(), name, AccessRights::LIST | AccessRights::TRAVERSE)
+            EntryKind::Directory => open_dir_with(dir.base(), name, AccessRights::LIST | AccessRights::TRAVERSE, LinkPolicy::Reject)
                 .and_then(|handle| Dir { handle, path: entry.path() }.into_entries())
                 .and_then(remove_contents)
                 .and_then(|()| dir.remove_dir(name)),
@@ -731,8 +746,13 @@ pub fn set_perm(path: &Path, perm: FilePermissions) -> io::Result<()> {
     set_mode(&open(path, OpenRequest::any(AccessRights::MUTATE))?, perm)
 }
 
+fn open_nofollow(path: &Path) -> io::Result<Handle> {
+    let request = OpenRequest::any(AccessRights::MUTATE).links(LinkPolicy::Inspect);
+    with_path(path, |path| base().open(path, request))
+}
+
 pub fn set_perm_nofollow(path: &Path, perm: FilePermissions) -> io::Result<()> {
-    set_perm(path, perm)
+    set_mode(&open_nofollow(path)?, perm)
 }
 
 pub fn set_times(path: &Path, times: FileTimes) -> io::Result<()> {
@@ -740,7 +760,7 @@ pub fn set_times(path: &Path, times: FileTimes) -> io::Result<()> {
 }
 
 pub fn set_times_nofollow(path: &Path, times: FileTimes) -> io::Result<()> {
-    set_times(path, times)
+    times.apply(&open_nofollow(path)?)
 }
 
 pub fn exists(path: &Path) -> io::Result<bool> {
@@ -756,36 +776,43 @@ pub fn stat(path: &Path) -> io::Result<FileAttr> {
 }
 
 fn stat_from(base: PathBase, path: &Path) -> io::Result<FileAttr> {
-    let handle = with_path(path, |path| base.open(path, OpenRequest::any(AccessRights::new())))?;
+    let handle = with_path(path, |path| base.open(path, OpenRequest::any(AccessRights::new()).links(LinkPolicy::Follow)))?;
     vsys::sys_describe(handle.id()).map(FileAttr).map_err(os_error)
 }
 
-/// There are no symlinks, so this and the other nofollow variants match the plain ones
+fn inspect(base: PathBase, path: &Path) -> io::Result<FileAttr> {
+    let request = OpenRequest::any(AccessRights::new()).links(LinkPolicy::Inspect);
+    let handle = with_path(path, |path| base.open(path, request))?;
+    vsys::sys_describe(handle.id()).map(FileAttr).map_err(os_error)
+}
+
 pub fn lstat(path: &Path) -> io::Result<FileAttr> {
-    stat(path)
+    inspect(base(), path)
 }
 
-pub fn readlink(_path: &Path) -> io::Result<PathBuf> {
-    unsupported()
+pub fn readlink(path: &Path) -> io::Result<PathBuf> {
+    let request = OpenRequest::typed(ObjectType::Symlink, AccessRights::READ).links(LinkPolicy::Inspect);
+    let handle = with_path(path, |path| {
+        base().open(path, request).map_err(|error| match error {
+            SysError::TypeMismatch => SysError::InvalidArgument,
+            other => other,
+        })
+    })?;
+    let mut buffer = vec![0; PATH_MAX];
+    let len = vsys::sys_read(handle.id(), buffer.as_mut_ptr(), buffer.len(), 0).map_err(os_error)?;
+    buffer.truncate(len);
+    String::from_utf8(buffer).map(PathBuf::from).map_err(|_| io::ErrorKind::InvalidData.into())
 }
 
-pub fn symlink(_original: &Path, _link: &Path) -> io::Result<()> {
-    unsupported()
+pub fn symlink(original: &Path, link: &Path) -> io::Result<()> {
+    with_paths(original, link, |target, path| base().symlink(target, path))
 }
 
-/// The path as this process's own root sees it
 pub fn canonicalize(path: &Path) -> io::Result<PathBuf> {
-    if stat(path)?.file_type().is_dir() {
-        return view_path(open_dir(base(), path, AccessRights::TRAVERSE)?.id());
-    }
-
-    // only directories know their path
-    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-    let parent = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
-    Ok(view_path(open_dir(base(), parent, AccessRights::TRAVERSE)?.id())?.join(name))
+    let mut buffer = vec![0; PATH_MAX];
+    let len = with_path(path, |path| base().canonicalize(path, &mut buffer))?;
+    buffer.truncate(len);
+    String::from_utf8(buffer).map(PathBuf::from).map_err(|_| io::ErrorKind::InvalidData.into())
 }
 
 pub fn copy(from: &Path, to: &Path) -> io::Result<u64> {

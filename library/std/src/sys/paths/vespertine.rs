@@ -1,7 +1,7 @@
 use crate::ffi::{CStr, OsStr, OsString};
 use crate::path::{Path, PathBuf};
 use crate::{fmt, io, iter, slice};
-use vespertine_abi::AccessRights;
+use vespertine_abi::{AccessRights, LinkPolicy};
 use vespertine_base::fs::OpenRequest;
 use vsys::SysError;
 
@@ -127,7 +127,7 @@ pub fn chdir(path: &Path) -> io::Result<()> {
     let mut current = CWD_RIGHTS.lock();
     let mut result = Err(SysError::AccessDenied);
     for (here, below) in wanted {
-        result = base().open(path, OpenRequest::directory(here, below)).map(|dir| (dir, here, below));
+        result = base().open(path, OpenRequest::directory(here, below).links(LinkPolicy::Follow)).map(|dir| (dir, here, below));
         if !matches!(result, Err(SysError::AccessDenied)) {
             break;
         }
