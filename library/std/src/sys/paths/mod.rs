@@ -60,7 +60,7 @@ cfg_select! {
     }
     target_os = "Vespertine" => {
         mod vespertine;
-        pub(crate) use vespertine::current_dir_rights;
+        pub(crate) use vespertine::{current_dir_rights, open_cwd};
         use vespertine as imp;
     }
     _ => {

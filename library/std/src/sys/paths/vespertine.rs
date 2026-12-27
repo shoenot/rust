@@ -107,7 +107,7 @@ pub fn getcwd() -> io::Result<PathBuf> {
     }
 }
 
-pub fn chdir(path: &Path) -> io::Result<()> {
+pub(crate) fn open_cwd(path: &Path) -> io::Result<(vespertine_base::Handle, AccessRights, AccessRights)> {
     use AccessRights as R;
 
     // SAFETY: vrt sets the package before main, and it lives as long as the process
@@ -124,7 +124,6 @@ pub fn chdir(path: &Path) -> io::Result<()> {
     let place = |below: R| (R::TRAVERSE | R::LIST | below.directory_operations(), below);
     let wanted = [place(all), place(read), place(R::new()), (R::TRAVERSE, R::new())];
 
-    let mut current = CWD_RIGHTS.lock();
     let mut result = Err(SysError::AccessDenied);
     for (here, below) in wanted {
         result = base().open(path, OpenRequest::directory(here, below).links(LinkPolicy::Follow)).map(|dir| (dir, here, below));
@@ -132,10 +131,17 @@ pub fn chdir(path: &Path) -> io::Result<()> {
             break;
         }
     }
-    let (dir, here, below) = result.map_err(|error| match error {
+    result.map_err(|error| match error {
         SysError::TypeMismatch => os_error(SysError::NotDirectory),
         error => os_error(error),
-    })?;
+    })
+}
+
+pub fn chdir(path: &Path) -> io::Result<()> {
+    // SAFETY: vrt sets the package before main, and it lives as long as the process
+    let Some(pkg) = (unsafe { vrt::get_init_pkg().as_ref() }) else { return unsupported() };
+    let mut current = CWD_RIGHTS.lock();
+    let (dir, here, below) = open_cwd(path)?;
 
     // the handle's id stays the same, so whatever else resolves paths in this process follows along
     let dir = dir.into_id();

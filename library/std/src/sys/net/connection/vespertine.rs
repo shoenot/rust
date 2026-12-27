@@ -1,7 +1,7 @@
 use vespertine_base::Error as NativeError;
 use vespertine_base::net::protocol::region;
 use vespertine_base::net::{Access, Session, TcpStream as Stream};
-use vsys::NO_DEADLINE;
+use vsys::{NO_DEADLINE, SysError};
 
 #[path = "unsupported.rs"]
 mod unsupported_net;
@@ -68,6 +68,16 @@ impl Timeout {
     }
 }
 
+/// for errors from reaching the service. it's missing from the view of a process without network access
+fn service_error(error: NativeError) -> io::Error {
+    match error {
+        NativeError::Sys(SysError::NotFound | SysError::BrokenPipe) => {
+            io::const_error!(io::ErrorKind::NetworkDown, "the network service is not available")
+        }
+        error => native_error(error),
+    }
+}
+
 fn session() -> io::Result<Arc<Session>> {
     let mut shared = SESSION.lock();
     if let Some(session) = shared.upgrade().filter(|session| session.is_alive()) {
@@ -78,7 +88,7 @@ fn session() -> io::Result<Arc<Session>> {
     let Some(pkg) = (unsafe { vrt::get_init_pkg().as_ref() }) else { return unsupported() };
     let access =
         Access { base: base(), memory_pool: pkg.memory_pool_handle, process: pkg.self_handle };
-    let session = Session::connect(access, MAX_CONNECTIONS * region::LEN).map_err(native_error)?;
+    let session = Session::connect(access, MAX_CONNECTIONS * region::LEN).map_err(service_error)?;
     *shared = Arc::downgrade(&session);
     Ok(session)
 }
@@ -242,7 +252,7 @@ impl TcpStream {
 
     /// a broken connection stays broken, so unlike on Unix this doesn't clear the error
     pub fn take_error(&self) -> io::Result<Option<io::Error>> {
-        Ok(self.stream.failure().map(|failure| native_error(NativeError::Network(failure))))
+        Ok(self.stream.failure().map(native_error))
     }
 
     pub fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
@@ -269,7 +279,7 @@ impl Iterator for LookupHost {
 }
 
 pub fn lookup_host(host: &str, port: u16) -> io::Result<LookupHost> {
-    let addresses = vespertine_base::net::lookup(base(), host).map_err(native_error)?;
+    let addresses = vespertine_base::net::lookup(base(), host).map_err(service_error)?;
     Ok(LookupHost { addresses: addresses.into_iter(), port })
 }
 
